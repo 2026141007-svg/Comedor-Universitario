@@ -1,9 +1,14 @@
+package Semana16;
+
+import java.awt.*;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
-import java.time.LocalDate;
-import java.time.LocalTime;
+import java.time.*;
 import java.util.*;
+import java.util.List;
+import javax.swing.*;
+import javax.swing.table.DefaultTableModel;
 
 public class ComedorUniversitario {
 
@@ -13,126 +18,235 @@ public class ComedorUniversitario {
     private static final LocalTime[] INICIO = {LocalTime.of(6, 30), LocalTime.of(12, 0), LocalTime.of(18, 0)};
     private static final LocalTime[] FIN = {LocalTime.of(8, 0), LocalTime.of(14, 30), LocalTime.of(19, 30)};
     private static final String[] HORARIOS = {"6:30 am - 8:00 am", "12:00 pm - 2:30 pm", "6:00 pm - 7:30 pm"};
+    private static final ZoneId ZONA = ZoneId.of("America/Lima");
 
     private static final Path F_ESTUDIANTES = Paths.get("estudiantes.txt");
     private static final Path F_CONSUMOS = Paths.get("consumos.txt");
 
-    private static final Scanner sc = new Scanner(System.in);
-  
     private static final Map<String, String> estudiantes = new LinkedHashMap<>();
-   
     private static final List<String> raciones = new ArrayList<>();
 
-    public static void main(String[] args) {
-        try {
-            cargar();
-            String opcion;
-            do {
-                System.out.println("\n===== CONTROL DE COMEDOR UNIVERSITARIO =====");
-                System.out.println(FACULTAD);
-                System.out.println(ESCUELA);
-                mostrarHorarios();
-                System.out.println("1. Registrar estudiante");
-                System.out.println("2. Entregar racion");
-                System.out.println("3. Listar estudiantes");
-                System.out.println("4. Eliminar estudiante");
-                System.out.println("5. Reporte del dia");
-                System.out.println("6. Simulacion automatica");
-                System.out.println("0. Salir");
-                opcion = pedirTexto("Opcion: ");
-
-                switch (opcion) {
-                    case "1": registrar(); break;
-                    case "2": entregarRacion(); break;
-                    case "3": listar(); break;
-                    case "4": eliminar(); break;
-                    case "5": reporte(); break;
-                    case "6": simular(); break;
-                    case "0": System.out.println("Hasta luego."); break;
-                    default: System.out.println("Opcion no valida.");
-                }
-            } while (!opcion.equals("0"));
-        } catch (IOException e) {
-            System.out.println("Error con los ficheros: " + e.getMessage());
+    private static JFrame ventana;
+    private static final DefaultTableModel tabla = new DefaultTableModel(new String[]{"Codigo", "Nombre"}, 0) {
+        public boolean isCellEditable(int fila, int columna) {
+            return false;
         }
+    };
+
+    public static void main(String[] args) {
+        SwingUtilities.invokeLater(() -> {
+            try {
+                cargar();
+                crearVentana();
+            } catch (IOException e) {
+                error(e);
+            }
+        });
     }
 
- 
+    private static void crearVentana() {
+        ventana = new JFrame("Control de Comedor Universitario");
+        ventana.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+
+        StringBuilder horarios = new StringBuilder();
+        for (int i = 0; i < SERVICIOS.length; i++) {
+            horarios.append(SERVICIOS[i]).append(": ").append(HORARIOS[i]).append("&nbsp;&nbsp;&nbsp;");
+        }
+        JLabel titulo = new JLabel("<html><center><b>" + FACULTAD + "</b><br>" + ESCUELA + "<br>"
+                + horarios + "</center></html>", SwingConstants.CENTER);
+        titulo.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
+
+        JTabbedPane pestanas = new JTabbedPane();
+        pestanas.addTab("Entregar racion", panelEntrega());
+        pestanas.addTab("Estudiantes", panelEstudiantes());
+        pestanas.addTab("Reporte del dia", panelReporte());
+        pestanas.addTab("Simulacion", panelSimulacion());
+
+        ventana.add(titulo, BorderLayout.NORTH);
+        ventana.add(pestanas, BorderLayout.CENTER);
+        ventana.setSize(700, 500);
+        ventana.setLocationRelativeTo(null);
+        ventana.setVisible(true);
+    }
+
+    private static JPanel panelEntrega() {
+        JTextField campo = new JTextField(20);
+        JButton boton = new JButton("Entregar");
+        JLabel resultado = new JLabel("Escanee el codigo de barras", SwingConstants.CENTER);
+        resultado.setFont(resultado.getFont().deriveFont(Font.BOLD, 16f));
+
+        Runnable accion = () -> {
+            String codigo = limpiar(campo.getText()).toUpperCase();
+            if (codigo.isEmpty()) {
+                return;
+            }
+            resultado.setText(entregarRacion(codigo));
+            resultado.setForeground(resultado.getText().startsWith("RACION")
+                    ? new Color(0, 128, 0) : Color.RED);
+            campo.setText("");
+            campo.requestFocusInWindow();
+        };
+        boton.addActionListener(e -> accion.run());
+        campo.addActionListener(e -> accion.run()); // el lector de barras envia Enter
+
+        JPanel arriba = new JPanel();
+        arriba.add(new JLabel("Codigo:"));
+        arriba.add(campo);
+        arriba.add(boton);
+
+        JPanel panel = new JPanel(new BorderLayout());
+        panel.add(arriba, BorderLayout.NORTH);
+        panel.add(resultado, BorderLayout.CENTER);
+        return panel;
+    }
+
+    private static JPanel panelEstudiantes() {
+        JTextField codigo = new JTextField(10);
+        JTextField nombre = new JTextField(18);
+        JButton registrar = new JButton("Registrar");
+        JButton eliminar = new JButton("Eliminar seleccionado");
+        JTable lista = new JTable(tabla);
+        actualizarTabla();
+
+        registrar.addActionListener(e -> {
+            String c = limpiar(codigo.getText()).toUpperCase();
+            String n = limpiar(nombre.getText());
+            if (c.isEmpty() || n.isEmpty()) {
+                aviso("Complete el codigo y el nombre.");
+            } else if (estudiantes.containsKey(c)) {
+                aviso("Ese codigo ya esta registrado.");
+            } else {
+                estudiantes.put(c, n);
+                guardar();
+                actualizarTabla();
+                codigo.setText("");
+                nombre.setText("");
+                codigo.requestFocusInWindow();
+            }
+        });
+
+        eliminar.addActionListener(e -> {
+            int fila = lista.getSelectedRow();
+            if (fila < 0) {
+                aviso("Seleccione un estudiante de la tabla.");
+                return;
+            }
+            String c = (String) tabla.getValueAt(fila, 0);
+            int r = JOptionPane.showConfirmDialog(ventana, "Eliminar a " + estudiantes.get(c) + "?",
+                    "Confirmar", JOptionPane.YES_NO_OPTION);
+            if (r == JOptionPane.YES_OPTION) {
+                estudiantes.remove(c);
+                guardar();
+                actualizarTabla();
+            }
+        });
+
+        JPanel arriba = new JPanel();
+        arriba.add(new JLabel("Codigo:"));
+        arriba.add(codigo);
+        arriba.add(new JLabel("Nombre:"));
+        arriba.add(nombre);
+        arriba.add(registrar);
+
+        JPanel panel = new JPanel(new BorderLayout());
+        panel.add(arriba, BorderLayout.NORTH);
+        panel.add(new JScrollPane(lista), BorderLayout.CENTER);
+        panel.add(eliminar, BorderLayout.SOUTH);
+        return panel;
+    }
+
+    private static JPanel panelReporte() {
+        JTextArea area = areaTexto();
+        JButton boton = new JButton("Generar reporte");
+        boton.addActionListener(e -> area.setText(reporte()));
+
+        JPanel panel = new JPanel(new BorderLayout());
+        panel.add(boton, BorderLayout.NORTH);
+        panel.add(new JScrollPane(area), BorderLayout.CENTER);
+        return panel;
+    }
+
+    private static JPanel panelSimulacion() {
+        JTextArea area = areaTexto();
+        JButton boton = new JButton("Iniciar simulacion");
+        boton.addActionListener(e -> simular(area, boton));
+
+        JPanel panel = new JPanel(new BorderLayout());
+        panel.add(boton, BorderLayout.NORTH);
+        panel.add(new JScrollPane(area), BorderLayout.CENTER);
+        return panel;
+    }
+
+    private static JTextArea areaTexto() {
+        JTextArea area = new JTextArea();
+        area.setEditable(false);
+        area.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 13));
+        return area;
+    }
+
     private static void cargar() throws IOException {
         if (Files.exists(F_ESTUDIANTES)) {
             for (String linea : Files.readAllLines(F_ESTUDIANTES, StandardCharsets.UTF_8)) {
                 String[] p = linea.split(";");
-                estudiantes.put(p[0], p[1]);
+                if (p.length >= 2) {
+                    estudiantes.put(p[0], p[1]);
+                }
             }
         }
         if (Files.exists(F_CONSUMOS)) {
-            for (String linea : Files.readAllLines(F_CONSUMOS, StandardCharsets.UTF_8)) {
-                String[] p = linea.split(";");
-                raciones.add(p[0] + ";" + p[1] + ";" + p[2]);
-            }
+            raciones.addAll(Files.readAllLines(F_CONSUMOS, StandardCharsets.UTF_8));
         }
     }
 
-  
-    private static void guardar() throws IOException {
+    private static void guardar() {
         List<String> lineas = new ArrayList<>();
         for (Map.Entry<String, String> e : estudiantes.entrySet()) {
             lineas.add(e.getKey() + ";" + e.getValue());
         }
-        Files.write(F_ESTUDIANTES, lineas, StandardCharsets.UTF_8);
-        Files.write(F_CONSUMOS, raciones, StandardCharsets.UTF_8);
-    }
-
-
-    private static String pedirTexto(String mensaje) {
-        String texto;
-        do {
-            System.out.print(mensaje);
-            texto = sc.nextLine().replace(";", "").trim();
-        } while (texto.isEmpty());
-        return texto;
-    }
-
-    private static String pedirCodigo() {
-        return pedirTexto("Escanee el codigo de barras: ").toUpperCase();
-    }
-
-    private static void registrar() throws IOException {
-        String codigo = pedirCodigo();
-        if (estudiantes.containsKey(codigo)) {
-            System.out.println("Ese codigo ya esta registrado.");
-            return;
+        try {
+            Files.write(F_ESTUDIANTES, lineas, StandardCharsets.UTF_8);
+            Files.write(F_CONSUMOS, raciones, StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            error(e);
         }
-        estudiantes.put(codigo, pedirTexto("Nombre completo: "));
-        guardar();
-        System.out.println("Estudiante registrado.");
     }
 
+    private static String limpiar(String texto) {
+        return texto.replace(";", "").trim();
+    }
 
-    private static void entregarRacion() throws IOException {
-        int turno = servicioActual(LocalTime.now());
+    private static void actualizarTabla() {
+        tabla.setRowCount(0);
+        for (Map.Entry<String, String> e : estudiantes.entrySet()) {
+            tabla.addRow(new Object[]{e.getKey(), e.getValue()});
+        }
+    }
+
+    private static void aviso(String mensaje) {
+        JOptionPane.showMessageDialog(ventana, mensaje);
+    }
+
+    private static void error(IOException e) {
+        aviso("Error con los ficheros: " + e.getMessage());
+    }
+
+    private static String entregarRacion(String codigo) {
+        int turno = servicioActual(LocalTime.now(ZONA));
         if (turno < 0) {
-            System.out.println("COMEDOR CERRADO. Vuelva en el horario de atencion.");
-            return;
+            return "COMEDOR CERRADO. Vuelva en el horario de atencion.";
         }
         String servicio = SERVICIOS[turno];
-        System.out.println("Atendiendo: " + servicio);
-
-        String codigo = pedirCodigo();
         if (!estudiantes.containsKey(codigo)) {
-            System.out.println("ACCESO DENEGADO: estudiante no registrado.");
-            return;
+            return "ACCESO DENEGADO: estudiante no registrado.";
         }
-        String racion = LocalDate.now() + ";" + codigo + ";" + servicio;
+        String racion = LocalDate.now(ZONA) + ";" + codigo + ";" + servicio;
         if (raciones.contains(racion)) {
-            System.out.println("ACCESO DENEGADO: ya recibio su " + servicio.toLowerCase() + " hoy.");
-            return;
+            return "ACCESO DENEGADO: ya recibio su " + servicio.toLowerCase() + " hoy.";
         }
         raciones.add(racion);
         guardar();
-        System.out.println("RACION ENTREGADA: " + servicio + " para " + estudiantes.get(codigo));
+        return "RACION ENTREGADA: " + servicio + " para " + estudiantes.get(codigo);
     }
-
 
     private static int servicioActual(LocalTime hora) {
         LocalTime minuto = hora.withSecond(0).withNano(0);
@@ -144,38 +258,9 @@ public class ComedorUniversitario {
         return -1;
     }
 
-    private static void mostrarHorarios() {
-        for (int i = 0; i < SERVICIOS.length; i++) {
-            System.out.println("  " + SERVICIOS[i] + ": " + HORARIOS[i]);
-        }
-    }
-
-    private static void listar() {
-        if (estudiantes.isEmpty()) {
-            System.out.println("No hay estudiantes.");
-        }
-        for (Map.Entry<String, String> e : estudiantes.entrySet()) {
-            System.out.println(e.getKey() + "  " + e.getValue());
-        }
-    }
-
-    private static void eliminar() throws IOException {
-        String codigo = pedirCodigo();
-        if (!estudiantes.containsKey(codigo)) {
-            System.out.println("No existe ese estudiante.");
-            return;
-        }
-        if (pedirTexto("Eliminar a " + estudiantes.get(codigo) + "? (s/n): ").equalsIgnoreCase("s")) {
-            estudiantes.remove(codigo);
-            guardar();
-            System.out.println("Estudiante eliminado.");
-        }
-    }
-
-
-    private static void reporte() {
-        String hoy = LocalDate.now().toString();
-        System.out.println("\n--- REPORTE " + hoy + " ---");
+    private static String reporte() {
+        String hoy = LocalDate.now(ZONA).toString();
+        StringBuilder texto = new StringBuilder("--- REPORTE " + hoy + " ---\n");
         for (String servicio : SERVICIOS) {
             int cantidad = 0;
             for (String racion : raciones) {
@@ -183,52 +268,63 @@ public class ComedorUniversitario {
                     cantidad++;
                 }
             }
-            System.out.println(servicio + ": " + cantidad);
+            texto.append(servicio).append(": ").append(cantidad).append("\n");
         }
+        return texto.toString();
     }
 
-   
-    private static void simular() {
-        String[] codigos = {"750001", "750002", "750003", "750004", "750005"};
-        String[] nombres = {"Estudiante A", "Estudiante B", "Estudiante C", "Estudiante D", "Estudiante E"};
-        Random azar = new Random();
+    // Usa un hilo aparte para que la ventana no se congele durante las pausas
+    private static void simular(JTextArea area, JButton boton) {
+        boton.setEnabled(false);
+        area.setText("");
 
-        for (String servicio : SERVICIOS) {
-            String horario = HORARIOS[Arrays.asList(SERVICIOS).indexOf(servicio)];
-            System.out.println("\n********** SIMULACION: " + servicio.toUpperCase() + " (" + horario + ") **********");
-            Set<String> atendidos = new HashSet<>();
-            int entregadas = 0;
-            int denegadas = 0;
+        new SwingWorker<Void, String>() {
+            protected Void doInBackground() throws InterruptedException {
+                String[] codigos = {"750001", "750002", "750003", "750004", "750005"};
+                String[] nombres = {"Estudiante A", "Estudiante B", "Estudiante C", "Estudiante D", "Estudiante E"};
+                Random azar = new Random();
 
-            for (int turno = 1; turno <= 8; turno++) {
-                int i = azar.nextInt(codigos.length + 1); // el ultimo es un desconocido
-                String codigo = i < codigos.length ? codigos[i] : "999999";
-                pausa(700);
-                System.out.println("\nTurno " + turno + " - Escaneando ||||| " + codigo);
-                pausa(500);
+                for (int s = 0; s < SERVICIOS.length; s++) {
+                    publish("\n***** SIMULACION: " + SERVICIOS[s].toUpperCase() + " (" + HORARIOS[s] + ") *****\n");
+                    Set<String> atendidos = new HashSet<>();
+                    int entregadas = 0;
+                    int denegadas = 0;
 
-                if (i == codigos.length) {
-                    System.out.println("   ACCESO DENEGADO: estudiante no registrado.");
-                    denegadas++;
-                } else if (!atendidos.add(codigo)) {
-                    System.out.println("   ACCESO DENEGADO: " + nombres[i] + " ya recibio su racion.");
-                    denegadas++;
-                } else {
-                    System.out.println("   RACION ENTREGADA a " + nombres[i]);
-                    entregadas++;
+                    for (int turno = 1; turno <= 8; turno++) {
+                        int i = azar.nextInt(codigos.length + 1); // el ultimo es un desconocido
+                        String codigo = i < codigos.length ? codigos[i] : "999999";
+                        Thread.sleep(700);
+                        publish("\nTurno " + turno + " - Escaneando ||||| " + codigo + "\n");
+                        Thread.sleep(500);
+
+                        if (i == codigos.length) {
+                            publish("   ACCESO DENEGADO: estudiante no registrado.\n");
+                            denegadas++;
+                        } else if (!atendidos.add(codigo)) {
+                            publish("   ACCESO DENEGADO: " + nombres[i] + " ya recibio su racion.\n");
+                            denegadas++;
+                        } else {
+                            publish("   RACION ENTREGADA a " + nombres[i] + "\n");
+                            entregadas++;
+                        }
+                    }
+                    publish("\nResumen " + SERVICIOS[s] + ": " + entregadas + " entregadas, "
+                            + denegadas + " denegadas.\n");
                 }
+                publish("\nFin de la simulacion.\n");
+                return null;
             }
-            System.out.println("\nResumen " + servicio + ": " + entregadas + " entregadas, " + denegadas + " denegadas.");
-        }
-        System.out.println("\nFin de la simulacion.");
-    }
 
- 
-    private static void pausa(int milisegundos) {
-        try {
-            Thread.sleep(milisegundos);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
+            protected void process(List<String> mensajes) {
+                for (String m : mensajes) {
+                    area.append(m);
+                }
+                area.setCaretPosition(area.getDocument().getLength());
+            }
+
+            protected void done() {
+                boton.setEnabled(true);
+            }
+        }.execute();
     }
 }
