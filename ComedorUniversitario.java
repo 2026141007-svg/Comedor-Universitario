@@ -1,9 +1,6 @@
 package Semana16;
 
 import java.awt.*;
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.*;
 import java.time.*;
 import java.util.*;
 import java.util.List;
@@ -20,8 +17,6 @@ public class ComedorUniversitario {
     private static final String[] HORARIOS = {"6:30 am - 8:00 am", "12:00 pm - 2:30 pm", "6:00 pm - 7:30 pm"};
     private static final ZoneId ZONA = ZoneId.of("America/Lima");
 
-    private static final Path F_ESTUDIANTES = Paths.get("estudiantes.txt");
-    private static final Path F_CONSUMOS = Paths.get("consumos.txt");
 
     private static final Map<String, String> estudiantes = new LinkedHashMap<>();
     private static final List<String> raciones = new ArrayList<>();
@@ -35,12 +30,8 @@ public class ComedorUniversitario {
 
     public static void main(String[] args) {
         SwingUtilities.invokeLater(() -> {
-            try {
-                cargar();
-                crearVentana();
-            } catch (IOException e) {
-                error(e);
-            }
+            BaseDatos.cargar(estudiantes, raciones);
+            crearVentana();
         });
     }
 
@@ -184,31 +175,8 @@ public class ComedorUniversitario {
         return area;
     }
 
-    private static void cargar() throws IOException {
-        if (Files.exists(F_ESTUDIANTES)) {
-            for (String linea : Files.readAllLines(F_ESTUDIANTES, StandardCharsets.UTF_8)) {
-                String[] p = linea.split(";");
-                if (p.length >= 2) {
-                    estudiantes.put(p[0], p[1]);
-                }
-            }
-        }
-        if (Files.exists(F_CONSUMOS)) {
-            raciones.addAll(Files.readAllLines(F_CONSUMOS, StandardCharsets.UTF_8));
-        }
-    }
-
     private static void guardar() {
-        List<String> lineas = new ArrayList<>();
-        for (Map.Entry<String, String> e : estudiantes.entrySet()) {
-            lineas.add(e.getKey() + ";" + e.getValue());
-        }
-        try {
-            Files.write(F_ESTUDIANTES, lineas, StandardCharsets.UTF_8);
-            Files.write(F_CONSUMOS, raciones, StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            error(e);
-        }
+        BaseDatos.guardar(estudiantes, raciones);
     }
 
     private static String limpiar(String texto) {
@@ -226,26 +194,32 @@ public class ComedorUniversitario {
         JOptionPane.showMessageDialog(ventana, mensaje);
     }
 
-    private static void error(IOException e) {
-        aviso("Error con los ficheros: " + e.getMessage());
+    private static String entregarRacion(String codigo) {
+        int antes = raciones.size();
+        String mensaje = validar(codigo, LocalDate.now(ZONA), LocalTime.now(ZONA), estudiantes, raciones);
+        if (raciones.size() > antes) {
+            guardar();
+        }
+        return mensaje;
     }
 
-    private static String entregarRacion(String codigo) {
-        int turno = servicioActual(LocalTime.now(ZONA));
+    /** Valida un codigo y, si corresponde, agrega la racion a la lista de entregas. */
+    static String validar(String codigo, LocalDate fecha, LocalTime hora,
+                          Map<String, String> alumnos, List<String> entregas) {
+        int turno = servicioActual(hora);
         if (turno < 0) {
             return "COMEDOR CERRADO. Vuelva en el horario de atencion.";
         }
-        String servicio = SERVICIOS[turno];
-        if (!estudiantes.containsKey(codigo)) {
+        if (!alumnos.containsKey(codigo)) {
             return "ACCESO DENEGADO: estudiante no registrado.";
         }
-        String racion = LocalDate.now(ZONA) + ";" + codigo + ";" + servicio;
-        if (raciones.contains(racion)) {
+        String servicio = SERVICIOS[turno];
+        String racion = fecha + ";" + codigo + ";" + servicio;
+        if (entregas.contains(racion)) {
             return "ACCESO DENEGADO: ya recibio su " + servicio.toLowerCase() + " hoy.";
         }
-        raciones.add(racion);
-        guardar();
-        return "RACION ENTREGADA: " + servicio + " para " + estudiantes.get(codigo);
+        entregas.add(racion);
+        return "RACION ENTREGADA: " + servicio + " para " + alumnos.get(codigo);
     }
 
     private static int servicioActual(LocalTime hora) {
